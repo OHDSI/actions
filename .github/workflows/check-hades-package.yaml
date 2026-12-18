@@ -1,0 +1,145 @@
+name: Check HADES package
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: 'Operating system for the check job'
+        required: false
+        type: string
+        default: 'windows-latest'
+      r-version:
+        description: 'R version for the check job'
+        required: false
+        type: string
+        default: 'release'
+      run-release:
+        description: 'Whether to also run the release job after a successful check'
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      gh-token:
+        description: 'Token for the release job; callers should pass secrets: inherit or map PAT to gh-token'
+        required: false
+
+jobs:
+  check:
+    runs-on: ${{ inputs.os }}
+    name: Check
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-pandoc@v2
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ inputs.r-version }}
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: |
+            any::rcmdcheck
+            any::remotes
+          needs: check
+      - name: Create man folder if missing
+        shell: Rscript {0}
+        run: |
+          if (!file.exists("man")) {
+            dir.create("man")
+          }
+      - name: Install package and set version for release
+        if: github.event_name == 'release'
+        shell: Rscript {0}
+        run: |
+          remotes::install_local()
+          description <- read.dcf("DESCRIPTION")
+          version <- description[1, "Version"]
+          if (!grepl("-SNAPSHOT$", version)) {
+            version <- paste0(version, "-SNAPSHOT")
+            description[1, "Version"] <- version
+            write.dcf(description, "DESCRIPTION")
+          }
+          cat(sprintf("HADES_PACKAGE_VERSION=%s", version), file = Sys.getenv("GITHUB_ENV"), append = TRUE)
+      - name: Install package and set version for non-release
+        if: github.event_name != 'release'
+        shell: Rscript {0}
+        run: |
+          remotes::install_local()
+          description <- read.dcf("DESCRIPTION")
+          version <- description[1, "Version"]
+          if (!grepl("-SNAPSHOT$", version)) {
+            version <- paste0(version, "-SNAPSHOT")
+            description[1, "Version"] <- version
+            write.dcf(description, "DESCRIPTION")
+          }
+          cat(sprintf("HADES_PACKAGE_VERSION=%s", version), file = Sys.getenv("GITHUB_ENV"), append = TRUE)
+      - uses: r-lib/actions/check-r-package@v2
+        with:
+          args: 'c("--no-manual", "--as-cran")'
+          error-on: '"error"'
+      - name: Show testthat output
+        if: always()
+        run: find check -name 'testthat.Rout*' -exec cat '{}' \; || true
+        shell: bash
+      - name: Upload check results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}-r${{ inputs.r-version }}-results
+          path: check
+      - name: Install covr
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          install.packages(c("covr", "DT"), repos = c(CRIT = "https://ohdsi.github.io/drat", CRAN = "https://cloud.r-project.org"))
+        shell: Rscript {0}
+      - name: Run covr
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          covr::codecov(quiet = FALSE, clean = FALSE, install_path = file.path(normalizePath(Sys.getenv("RUNNER_TEMP"), winslash = "/"), "package"))
+        shell: Rscript {0}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      - name: Upload test coverage results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}-coverage-results
+          path: ${{ runner.temp }}/package
+
+  release:
+    if: inputs.run-release && (github.event_name == 'release' || github.ref == 'refs/tags/v*')
+    runs-on: ubuntu-latest
+    name: Release
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.gh-token || secrets.GITHUB_TOKEN }}
+      - name: Bump version
+        shell: Rscript {0}
+        run: |
+          description <- read.dcf("DESCRIPTION")
+          version <- as.package_version(description[1, "Version"])
+          if (length(version[[1]]) > 3) {
+            version <- as.package_version(paste(c(version[[1]][1:3], "9999"), collapse = "."))
+          } else {
+            version <- as.package_version(paste(c(version[[1]], "9999"), collapse = "."))
+          }
+          description[1, "Version"] <- as.character(version)
+          write.dcf(description, "DESCRIPTION")
+      - name: Commit DESCRIPTION
+        run: |
+          git config --local user.email "actions@github.com"
+          git config --local user.name "GitHub Actions"
+          git add DESCRIPTION
+          git diff-index --quiet HEAD || git commit -m "Release $HADES_PACKAGE_VERSION"
+          git push
+        env:
+          HADES_PACKAGE_VERSION: ${{ env.HADES_PACKAGE_VERSION }}
+      - name: Create release
+        run: |
+          gh release create "v$HADES_PACKAGE_VERSION" --title "v$HADES_PACKAGE_VERSION" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ secrets.gh-token || secrets.GITHUB_TOKEN }}
+          HADES_PACKAGE_VERSION: ${{ env.HADES_PACKAGE_VERSION }}
