@@ -1,11 +1,22 @@
-# check-hades-package (deprecated)
+check-hades-package
+===================
 
-This composite action was an early attempt to share the HADES package
-check across repositories. It is **deprecated**: a composite action cannot
-access the calling repository's secrets, which the check and release steps
-require.
+This action checks a HADES package.
+
+> **Deprecated:** this composite action is superseded by the reusable
+> workflow in [`.github/workflows/check-hades-package.yaml`](../.github/workflows/check-hades-package.yaml).
+> Composite actions do not receive the calling repository's `secrets`
+> context, so this action cannot access the test-server credentials the
+> check requires. See the [repository README](../README.md) for the
+> migration path.
+
+# Usage
 
 Use the reusable workflow instead:
-[`.github/workflows/check-hades-package.yaml`](../.github/workflows/check-hades-package.yaml),
-invoked from a package with `secrets: inherit`. See the top-level
-[README](../README.md) for usage and migration instructions.
+
+```yaml
+jobs:
+  R-CMD-check:
+    uses: OHDSI/actions/.github/workflows/check-hades-package.yaml@main
+    secrets: inherit
+```
