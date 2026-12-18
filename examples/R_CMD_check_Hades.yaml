@@ -1,0 +1,29 @@
+# Example caller workflow for an OHDSI HADES package.
+#
+# Place this file in your package repository at:
+#   .github/workflows/R_CMD_check_Hades.yaml
+#
+# It replaces the per-package copies of this workflow by delegating to the
+# reusable workflow maintained in OHDSI/actions. The check job runs on
+# pushes and pull requests; the release job runs when a GitHub release is
+# published or a version tag (v*) is pushed.
+#
+# Secrets: `secrets: inherit` passes the caller's secrets (such as
+# CODECOV_TOKEN, and a PAT if one is stored as a secret) through to the
+# reusable workflow, which was not possible with the previous
+# composite-action attempt.
+name: R-CMD-check
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+    branches: [main, master]
+  release:
+    types: [published]
+
+jobs:
+  check-hades-package:
+    uses: OHDSI/actions/.github/workflows/check-hades-package.yaml@main
+    secrets: inherit
